@@ -4,6 +4,15 @@ from enum import Enum
 from PIL import Image
 
 
+class TranslateRequest(BaseModel):
+    text: str = Field(..., description="Text to translate (English source).")
+    target_language: str = Field(..., description="Target language, e.g. 'Swahili', 'French'.")
+
+
+class TranslateResponse(BaseModel):
+    translated_text: str
+
+
 class SimplifyTextRequest(BaseModel):
     text: str = Field(..., description="The text to be simplified.")
     custom_context: str | None = Field(

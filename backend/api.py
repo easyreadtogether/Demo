@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from schemas import (
     SimplifyTextRequest, SimplifiedTextResponse,
+    TranslateRequest, TranslateResponse,
     GenerateIconRequest, GenerateIconsResponse,
     SymbolSearchRequest, SymbolSearchResponse,
     AIGenerateRequest,
@@ -34,8 +35,9 @@ async def simplify_sentence(text: SimplifyTextRequest) -> SimplifiedTextResponse
     return SimplifiedTextResponse(simplified_text=simple_text,validation=validation,revision=revision)
 
 @api.post("/sentence/translate", tags=["Sentence"])
-async def translate_text(text: str, target_language: str) -> str:
-    return controller.translate_text(text, target_language)
+async def translate_text(request: TranslateRequest) -> TranslateResponse:
+    translated = controller.translate_text(request.text, request.target_language)
+    return TranslateResponse(translated_text=translated)
 
 
 @api.post("/sentence/generate-icons", tags=["Sentence"])

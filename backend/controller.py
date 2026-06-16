@@ -4,6 +4,7 @@ from services.storage import StorageDriver
 from services.config import Config
 from services.icons import IconGenerator
 from services.global_symbols import GlobalSymbolsService
+from services.translation import TranslationService
 import json
 import os
 import re
@@ -31,6 +32,7 @@ class Controller:
             self.bedrock = None
             
         self.gemini = GeminiDriver()
+        self.translation = TranslationService()
         self.storage = StorageDriver()
         self.config = Config()
         self.icon_generator = IconGenerator()
@@ -39,15 +41,7 @@ class Controller:
     def translate_text(self, text: str, target_language: str) -> str:
         if not target_language:
             return text
-            
-        template = self.config.translate_text['system_message']
-        prompt = template + "\n" + self.config.translate_text["user_message_template"].format(
-            target_language=target_language, text=text
-        )
-        
-        # Use Gemini for translation as it's reliable
-        response = self.gemini.generate_text(prompt)
-        return response.strip()
+        return self.translation.translate(text, target_language)
 
     def simplify_text(self, text: str, target_language: str = None) -> dict:
         template = self.config.simplify_text['system_message']
