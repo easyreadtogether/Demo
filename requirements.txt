@@ -1,2 +1,31 @@
-huggingface-hub
-f5-tts
+gradio
+huggingface-hub>=1.19.0
+
+# Prompts, config, env
+PyYAML
+python-dotenv
+
+# LLM providers
+boto3
+google-genai
+
+# Symbols (Global Symbols API) and translation
+requests
+deep-translator
+
+# Icon generation: ETH LoRA adapter on Stable Diffusion 1.5
+torch
+diffusers
+transformers
+peft
+accelerate
+safetensors
+Pillow
+
+# Text-to-speech (Kokoro-82M) — also needs espeak-ng, see packages.txt
+kokoro
+numpy
+scipy
+
+# DOCX export
+python-docx

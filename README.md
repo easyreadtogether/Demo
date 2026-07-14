@@ -1,0 +1,62 @@
+---
+title: EasyRead Demo
+emoji: 📖
+colorFrom: blue
+colorTo: green
+sdk: gradio
+app_file: app.py
+pinned: false
+short_description: Turn documents into Easy Read sentences, symbols and audio
+---
+
+# EasyRead
+
+Turn dense documents into **Easy Read**: short sentences, one idea each, paired
+with an AAC symbol and optional audio — for people who find standard written
+information hard to read.
+
+The pipeline is **simplify → validate → revise → illustrate**, driven by an LLM
+and the [Global Symbols](https://globalsymbols.com) AAC libraries.
+
+## Running the Space
+
+The Space is deployed from GitHub Actions on every push to `hugging_face`
+(see [.github/workflows/deploy-space.yml](.github/workflows/deploy-space.yml)),
+authenticating via a Hugging Face **Trusted Publisher** — there is no `HF_TOKEN`
+secret in the repo.
+
+### Space secrets
+
+The Space needs credentials for whichever LLM provider you select in the UI.
+Set these under **Settings → Variables and secrets** on the Space itself (they
+are *not* GitHub secrets — the deploy job only uploads files, it never runs the app):
+
+| Secret | Needed for |
+| --- | --- |
+| `AWS_ACCESS_KEY_ID` | `llama` and `bedrock` providers (AWS Bedrock) |
+| `AWS_SECRET_ACCESS_KEY` | `llama` and `bedrock` providers |
+| `AWS_REGION` | optional, defaults to `us-east-1` |
+| `BEDROCK_LLAMA_MODEL_ID` | optional, defaults to `meta.llama3-70b-instruct-v1:0` |
+| `GEMINI_API_KEY` | `gemini` provider |
+
+Symbol lookup (Global Symbols) and Google translation (`deep-translator`) need
+no credentials.
+
+## Local development
+
+```bash
+pip install -r requirements.txt
+python app.py                       # Gradio UI on http://localhost:7860
+python controller.py "Some text" --llm gemini --translation google
+```
+
+## Layout
+
+```
+app.py               Gradio UI
+controller.py        Pipeline orchestration
+src/prompts/         Prompt templates (simplify, validate, revise, translate)
+src/services/        LLM, translation, TTS, symbol and icon backends
+src/utils/           Config loading and DOCX export
+src/weights/         LoRA adapter for the icon generator (Git LFS)
+```

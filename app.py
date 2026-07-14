@@ -1,0 +1,350 @@
+"""
+Gradio UI for the EasyRead pipeline.
+
+Walks a document through simplify -> validate -> revise -> illustrate -> speak,
+against the providers in ``src/services`` via ``controller.Controller``.
+
+Run locally:
+    python app.py
+"""
+
+import html
+import logging
+import os
+import tempfile
+from pathlib import Path
+
+import gradio as gr
+
+from controller import Controller
+from src.utils.export import export_to_docx
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent
+ICON_DIR = BASE_DIR / "src" / "temp"
+ICON_DIR.mkdir(parents=True, exist_ok=True)
+
+# ``nllb`` is deliberately absent: src/services/nllb_200.py exposes a module-level
+# translate() rather than the NLLBDriver class the Controller imports, and it
+# downloads a 1.3B model at import time. Re-add it here once that is fixed.
+LLM_CHOICES = ["llama", "gemini", "bedrock"]
+TRANSLATION_CHOICES = ["google", "gemini"]
+
+LANGUAGES = {
+    "None (keep original)": "",
+    "Swahili": "sw",
+    "French": "fr",
+    "Spanish": "es",
+    "Portuguese": "pt",
+    "Arabic": "ar",
+}
+
+VOICES = ["af_heart", "af_bella", "am_michael", "bf_lily", "bm_george"]
+
+SAMPLE_TEXT = """\
+## Employment for Refugees
+
+The ministers have agreed to a set of commitments aimed at expanding access to
+decent work for refugees, returnees and the communities that host them. States
+will operationalise the regional plan of action, ensure that national
+development planning reflects the needs of these populations, and facilitate
+access to quality education and sustainable livelihoods.
+"""
+
+# Controllers are cached per provider pair: constructing one builds the LLM
+# client eagerly, and the Bedrock/Gemini clients are reusable across requests.
+_controllers: dict[tuple[str, str], Controller] = {}
+_tts = None
+
+
+def get_controller(llm_provider: str, translation_provider: str) -> Controller:
+    key = (llm_provider, translation_provider)
+    if key not in _controllers:
+        _controllers[key] = Controller(
+            llm_provider=llm_provider,
+            translation_provider=translation_provider,
+        )
+    return _controllers[key]
+
+
+def get_tts():
+    global _tts
+    if _tts is None:
+        from src.services.kokoro_tts import KokoroTTS
+
+        _tts = KokoroTTS()
+    return _tts
+
+
+def icon_disk_path(image_path: str | None) -> Path | None:
+    """Map a Controller image_path ("icons/<request_id>/<file>.png") onto disk."""
+    if not image_path:
+        return None
+    parts = Path(image_path).parts
+    if len(parts) < 3:
+        return None
+    candidate = ICON_DIR / parts[1] / parts[2]
+    return candidate if candidate.exists() else None
+
+
+def render_sentences(state: dict) -> str:
+    """Render the current sentences as an Easy Read preview."""
+    sentences = state.get("sentences") or []
+    if not sentences:
+        return "<p><em>No sentences yet — run <strong>Simplify</strong> first.</em></p>"
+
+    rows = []
+    for item in sentences:
+        text = html.escape(item.get("sentence", ""))
+        translated = html.escape(item.get("translated_sentence", "") or "")
+        prompt = html.escape(item.get("image_prompt", ""))
+        highlighted = item.get("highlighted", False)
+
+        disk = icon_disk_path(item.get("image_path") or item.get("symbol_image_path"))
+        if disk:
+            import base64
+
+            encoded = base64.b64encode(disk.read_bytes()).decode()
+            icon = f'<img src="data:image/png;base64,{encoded}" style="width:96px;height:96px;object-fit:contain;">'
+        else:
+            icon = (
+                '<div style="width:96px;height:96px;display:flex;align-items:center;'
+                'justify-content:center;border:1px dashed #bbb;border-radius:8px;'
+                f'font-size:11px;color:#888;text-align:center;padding:4px;">{prompt}</div>'
+            )
+
+        weight = "font-weight:700;color:#0066cc;" if highlighted else ""
+        translation_html = (
+            f'<div style="font-size:15px;color:#666;margin-top:6px;">{translated}</div>'
+            if translated
+            else ""
+        )
+
+        rows.append(
+            '<div style="display:flex;gap:16px;align-items:center;padding:14px;'
+            'border:1px solid #e5e5e5;border-radius:10px;margin-bottom:10px;">'
+            f"{icon}"
+            f'<div><div style="font-size:19px;line-height:1.5;{weight}">{text}</div>'
+            f"{translation_html}</div>"
+            "</div>"
+        )
+
+    title = html.escape(state.get("title", "Easy Read"))
+    return f'<h2 style="margin-bottom:14px;">{title}</h2>' + "".join(rows)
+
+
+def step_simplify(text, llm_provider, translation_provider, language_label):
+    if not text or not text.strip():
+        raise gr.Error("Enter some text to simplify.")
+
+    controller = get_controller(llm_provider, translation_provider)
+    target_language = LANGUAGES.get(language_label, "")
+
+    result = controller.simplify_text(text, target_language=target_language or None)
+    if "error" in result:
+        raise gr.Error(f"The model did not return valid JSON: {result['error']}")
+
+    state = {
+        "title": result.get("title", "Easy Read"),
+        "sentences": result.get("simplified_sentences", []),
+        "original": text,
+        "language": target_language,
+        "request_id": None,
+        "feedback": "",
+    }
+    return state, render_sentences(state), "", gr.update(visible=True)
+
+
+def step_validate(state, llm_provider, translation_provider):
+    if not state.get("sentences"):
+        raise gr.Error("Run Simplify first.")
+
+    controller = get_controller(llm_provider, translation_provider)
+    result = controller.validate_text(state["original"], state["sentences"])
+    if "error" in result:
+        raise gr.Error(f"Validation did not return valid JSON: {result['error']}")
+
+    feedback = result.get("feedback") or result.get("missing_info") or ""
+    if isinstance(feedback, list):
+        feedback = "\n".join(str(f) for f in feedback)
+
+    state["feedback"] = feedback
+    complete = result.get("is_complete", False)
+
+    banner = (
+        "**The Easy Read version looks complete and accurate.**"
+        if complete
+        else "**The validator found gaps.** Review the feedback, then run Revise."
+    )
+    detail = f"\n\n{feedback}" if feedback else ""
+    return state, banner + detail
+
+
+def step_revise(state, llm_provider, translation_provider):
+    if not state.get("feedback"):
+        raise gr.Error("Run Validate first — Revise consumes its feedback.")
+
+    controller = get_controller(llm_provider, translation_provider)
+    result = controller.revise_text(
+        original_text=state["original"],
+        easy_read_sentences=state["sentences"],
+        feedback=state["feedback"],
+        target_language=state.get("language") or None,
+    )
+    if "error" in result:
+        raise gr.Error(f"Revision did not return valid JSON: {result['error']}")
+
+    revised = result.get("revised_sentences")
+    if revised:
+        state["sentences"] = revised
+    return state, render_sentences(state)
+
+
+def step_illustrate(state, llm_provider, translation_provider, symbolset, use_ai):
+    if not state.get("sentences"):
+        raise gr.Error("Run Simplify first.")
+
+    controller = get_controller(llm_provider, translation_provider)
+
+    if use_ai:
+        # generate_icons() looks up Global Symbols first and falls back to the
+        # local LoRA generator for anything it cannot find.
+        result = controller.generate_icons(
+            state["sentences"], symbolset=symbolset, use_global_symbols=True
+        )
+        state["sentences"] = result["icons"]
+        state["request_id"] = result["request_id"]
+    else:
+        result = controller.search_symbols(state["sentences"], symbolset=symbolset)
+        state["request_id"] = result["request_id"]
+        for sentence, found in zip(state["sentences"], result["results"]):
+            sentence["image_path"] = found.get("symbol_image_path")
+
+    return state, render_sentences(state)
+
+
+def step_speak(state, voice, speed):
+    if not state.get("sentences"):
+        raise gr.Error("Run Simplify first.")
+
+    script = ". ".join(s.get("sentence", "").strip() for s in state["sentences"])
+    buffer = get_tts().synthesize(script, speaker=voice, speed=speed)
+    if buffer is None:
+        raise gr.Error("Speech synthesis failed — check the Space logs.")
+
+    out = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+    out.write(buffer.read())
+    out.close()
+    return out.name
+
+
+def step_export(state):
+    if not state.get("sentences"):
+        raise gr.Error("Run Simplify first.")
+
+    image_data = {}
+    for item in state["sentences"]:
+        disk = icon_disk_path(item.get("image_path"))
+        if disk:
+            image_data[disk.name] = disk.read_bytes()
+
+    path = export_to_docx(
+        title=state.get("title", "Easy Read"),
+        sentences=state["sentences"],
+        image_data=image_data,
+    )
+    return path
+
+
+with gr.Blocks(title="EasyRead", theme=gr.themes.Soft()) as demo:
+    state = gr.State({})
+
+    gr.Markdown(
+        "# 📖 EasyRead\n"
+        "Turn a document into Easy Read: short sentences, one idea each, "
+        "paired with an AAC symbol and optional audio."
+    )
+
+    with gr.Row():
+        with gr.Column(scale=1):
+            text_input = gr.Textbox(
+                label="Document text (Markdown)",
+                value=SAMPLE_TEXT,
+                lines=12,
+            )
+            with gr.Row():
+                llm_provider = gr.Dropdown(
+                    LLM_CHOICES, value="llama", label="LLM"
+                )
+                translation_provider = gr.Dropdown(
+                    TRANSLATION_CHOICES, value="google", label="Translation"
+                )
+            language = gr.Dropdown(
+                list(LANGUAGES), value="None (keep original)", label="Translate into"
+            )
+            simplify_btn = gr.Button("Simplify", variant="primary")
+
+            with gr.Accordion("Symbols and icons", open=False):
+                symbolset = gr.Dropdown(
+                    ["arasaac", "mulberry", "sclera"],
+                    value="arasaac",
+                    label="Symbol set",
+                )
+                use_ai = gr.Checkbox(
+                    label="Generate missing icons with the LoRA model",
+                    value=False,
+                    info="Slow on a CPU Space — several minutes per icon. "
+                    "Leave off to use Global Symbols only.",
+                )
+                illustrate_btn = gr.Button("Find symbols")
+
+            with gr.Accordion("Read aloud", open=False):
+                voice = gr.Dropdown(VOICES, value="af_heart", label="Voice")
+                speed = gr.Slider(0.5, 1.5, value=0.9, step=0.05, label="Speed")
+                speak_btn = gr.Button("Read aloud")
+                audio_out = gr.Audio(label="Audio", type="filepath")
+
+        with gr.Column(scale=1):
+            preview = gr.HTML(
+                '<p><em>No sentences yet — run <strong>Simplify</strong> first.</em></p>'
+            )
+            with gr.Group(visible=False) as review_group:
+                with gr.Row():
+                    validate_btn = gr.Button("Validate")
+                    revise_btn = gr.Button("Revise")
+                    export_btn = gr.Button("Export DOCX")
+                feedback_out = gr.Markdown()
+                file_out = gr.File(label="Word document", visible=True)
+
+    simplify_btn.click(
+        step_simplify,
+        inputs=[text_input, llm_provider, translation_provider, language],
+        outputs=[state, preview, feedback_out, review_group],
+    )
+    validate_btn.click(
+        step_validate,
+        inputs=[state, llm_provider, translation_provider],
+        outputs=[state, feedback_out],
+    )
+    revise_btn.click(
+        step_revise,
+        inputs=[state, llm_provider, translation_provider],
+        outputs=[state, preview],
+    )
+    illustrate_btn.click(
+        step_illustrate,
+        inputs=[state, llm_provider, translation_provider, symbolset, use_ai],
+        outputs=[state, preview],
+    )
+    speak_btn.click(step_speak, inputs=[state, voice, speed], outputs=[audio_out])
+    export_btn.click(step_export, inputs=[state], outputs=[file_out])
+
+
+if __name__ == "__main__":
+    demo.launch(
+        server_name="0.0.0.0",
+        server_port=int(os.getenv("PORT", 7860)),
+        allowed_paths=[str(ICON_DIR)],
+    )

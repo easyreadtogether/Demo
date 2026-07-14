@@ -1,0 +1,61 @@
+name: Deploy to Hugging Face Space
+
+on:
+  push:
+    branches: [hugging_face]
+  workflow_dispatch:
+
+# A Space only ever reflects one commit, so a queued deploy that is already
+# superseded is just wasted build time on the Hub.
+concurrency:
+  group: hf-space-deploy
+  cancel-in-progress: true
+
+env:
+  SPACE_ID: easyreadtogether/easyreadDemo
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write # mint the OIDC token the Trusted Publisher exchange consumes
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # src/weights/* are LFS-tracked. If the objects are missing, checkout still
+      # succeeds and leaves ~130-byte pointer stubs behind, which would upload
+      # cleanly and break the Space at model-load time instead of here.
+      - name: Verify LFS weights were fetched
+        run: |
+          for f in src/weights/adapter_model.safetensors src/weights/training_state.pt; do
+            if head -c 42 "$f" | grep -q 'version https://git-lfs'; then
+              echo "::error file=$f::Git LFS object was not fetched; the Space would receive a pointer stub."
+              exit 1
+            fi
+          done
+
+      - name: Install the hf CLI
+        run: |
+          curl -LsSf https://hf.co/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # `--delete "*"` makes git the source of truth: files deleted here are
+      # deleted on the Space too, instead of lingering. Drop it if anyone edits
+      # the Space directly through the Hub UI, since it would wipe their changes.
+      # `.gitattributes` is excluded so the Space keeps the Hub's own LFS config.
+      - name: Upload to the Space
+        env:
+          # Scopes the exchanged token to this one Space. The `spaces/` prefix is
+          # required; without it the Hub resolves the id as a model repo.
+          HF_OIDC_RESOURCE: spaces/${{ env.SPACE_ID }}
+        run: |
+          hf upload "$SPACE_ID" . . \
+            --repo-type space \
+            --delete "*" \
+            --exclude ".git/*" ".github/*" "docs/*" "src/temp/*" ".gitattributes" "**/__pycache__/*" "*.pyc" \
+            --commit-message "Deploy ${GITHUB_SHA::7} from ${GITHUB_REF_NAME}"
