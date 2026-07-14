@@ -26,20 +26,40 @@ BASE_DIR = Path(__file__).resolve().parent
 ICON_DIR = BASE_DIR / "src" / "temp"
 ICON_DIR.mkdir(parents=True, exist_ok=True)
 
-# ``nllb`` is deliberately absent: src/services/nllb_200.py exposes a module-level
-# translate() rather than the NLLBDriver class the Controller imports, and it
-# downloads a 1.3B model at import time. Re-add it here once that is fixed.
 LLM_CHOICES = ["llama", "gemini", "bedrock"]
-TRANSLATION_CHOICES = ["google", "gemini"]
+TRANSLATION_CHOICES = ["google", "gemini", "nllb"]
 
 LANGUAGES = {
     "None (keep original)": "",
     "Swahili": "sw",
+    "Luo": "luo",
+    "Kenyan Sign Language gloss": "ksl",
     "French": "fr",
     "Spanish": "es",
     "Portuguese": "pt",
     "Arabic": "ar",
 }
+
+# The NLLB fine-tune (EzekielMW/LuoKslGloss) was only trained on these targets,
+# and KSL gloss is not something the general-purpose translators can produce.
+NLLB_LANGUAGES = {"sw", "swa", "luo", "ksl", "en", "eng"}
+NLLB_ONLY_LANGUAGES = {"ksl"}
+
+
+def check_language(translation_provider: str, code: str) -> None:
+    """Reject provider/language pairs that would silently return untranslated text."""
+    if not code:
+        return
+    if translation_provider == "nllb" and code not in NLLB_LANGUAGES:
+        raise gr.Error(
+            "The NLLB model only translates into Swahili, Luo and KSL gloss. "
+            "Pick one of those, or switch Translation to 'google'."
+        )
+    if code in NLLB_ONLY_LANGUAGES and translation_provider != "nllb":
+        raise gr.Error(
+            "Kenyan Sign Language gloss is only produced by the 'nllb' "
+            "translation provider. Switch Translation to 'nllb'."
+        )
 
 VOICES = ["af_heart", "af_bella", "am_michael", "bf_lily", "bm_george"]
 
@@ -139,9 +159,10 @@ def step_simplify(text, llm_provider, translation_provider, language_label):
     if not text or not text.strip():
         raise gr.Error("Enter some text to simplify.")
 
-    controller = get_controller(llm_provider, translation_provider)
     target_language = LANGUAGES.get(language_label, "")
+    check_language(translation_provider, target_language)
 
+    controller = get_controller(llm_provider, translation_provider)
     result = controller.simplify_text(text, target_language=target_language or None)
     if "error" in result:
         raise gr.Error(f"The model did not return valid JSON: {result['error']}")
@@ -258,7 +279,7 @@ def step_export(state):
     return path
 
 
-with gr.Blocks(title="EasyRead", theme=gr.themes.Soft()) as demo:
+with gr.Blocks(title="EasyRead") as demo:
     state = gr.State({})
 
     gr.Markdown(
@@ -279,7 +300,11 @@ with gr.Blocks(title="EasyRead", theme=gr.themes.Soft()) as demo:
                     LLM_CHOICES, value="llama", label="LLM"
                 )
                 translation_provider = gr.Dropdown(
-                    TRANSLATION_CHOICES, value="google", label="Translation"
+                    TRANSLATION_CHOICES,
+                    value="google",
+                    label="Translation",
+                    info="'nllb' loads a 1.3B model on first use — slow to start "
+                    "on CPU, but it is the only option for Luo and KSL gloss.",
                 )
             language = gr.Dropdown(
                 list(LANGUAGES), value="None (keep original)", label="Translate into"
@@ -347,4 +372,5 @@ if __name__ == "__main__":
         server_name="0.0.0.0",
         server_port=int(os.getenv("PORT", 7860)),
         allowed_paths=[str(ICON_DIR)],
+        theme=gr.themes.Soft(),
     )

@@ -12,6 +12,7 @@ google-genai
 # Symbols (Global Symbols API) and translation
 requests
 deep-translator
+sentencepiece  # required by NllbTokenizer
 
 # Icon generation: ETH LoRA adapter on Stable Diffusion 1.5
 torch

@@ -1,14 +1,33 @@
+"""
+Text generation via the AWS Bedrock Converse API.
+
+Exposes the same ``generate_text(prompt) -> str`` interface as ``GeminiDriver``
+and ``LlamaDriver`` so the three are interchangeable inside the Controller.
+
+Where ``LlamaDriver`` (src/services/llama_3_70b.py) calls ``invoke_model`` with a
+hand-built Llama 3 chat template, this driver uses Bedrock's higher-level
+``converse`` API, which handles prompt formatting itself and works across the
+Llama 3.x family.
+
+Requires AWS credentials with Bedrock access (env, shared config, or instance
+role). Model id and region can be overridden via ``BEDROCK_MODEL_ID`` and
+``AWS_REGION``.
+
+Usage:
+    from src.services.bedrock import BedrockDriver
+
+    llm = BedrockDriver()
+    text = llm.generate_text("Summarise the following ...")
+"""
+
 import os
+from logging import getLogger
+from typing import Optional
 
-from transformers import AutoTokenizer
+logger = getLogger(__name__)
 
-import boto3
-from botocore.exceptions import ClientError
-from dotenv import load_dotenv
-
-load_dotenv()
-
-
+# Bedrock exposes these behind a geographic inference profile, hence the "us."
+# prefix applied at call time.
 SUPPORTED_MODELS = [
     "meta.llama3-2-1b-instruct-v1:0",
     "meta.llama3-2-3b-instruct-v1:0",
@@ -16,80 +35,100 @@ SUPPORTED_MODELS = [
     "meta.llama3-3-70b-instruct-v1:0",
 ]
 
-aws_region = "us-east-1"
 
-brt = boto3.client(
-    service_name="bedrock-runtime",
-    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-    region_name=aws_region,
-)
-model_id = "meta.llama3-3-70b-instruct-v1:0"
+class BedrockDriver:
+    """Text generation backed by the AWS Bedrock Converse API."""
 
-llama_tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-3.2-1B-Instruct")
+    DEFAULT_MODEL_ID = "meta.llama3-3-70b-instruct-v1:0"
+    DEFAULT_REGION = "us-east-1"
 
+    def __init__(
+        self,
+        model_id: Optional[str] = None,
+        region: Optional[str] = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.5,
+        top_p: float = 0.9,
+        system_prompt: Optional[str] = None,
+    ):
+        """
+        Args:
+            model_id: Bedrock model id, without the inference-profile prefix.
+                Defaults to ``BEDROCK_MODEL_ID`` env var or Llama 3.3 70B.
+            region: AWS region. Defaults to ``AWS_REGION`` env var or us-east-1.
+            max_tokens: Maximum tokens to generate.
+            temperature: Sampling temperature.
+            top_p: Nucleus sampling probability.
+            system_prompt: Optional system message. The Controller's prompts are
+                self-contained, so this is None by default.
+        """
+        import boto3
+        from dotenv import load_dotenv
 
-default_prompt_path = "./prompts/prompt_2.txt"
+        load_dotenv()
 
-with open(default_prompt_path, "r") as f:
-    default_system_prompt = f.read()  # 392 tokens
+        self.model_id = model_id or os.getenv("BEDROCK_MODEL_ID", self.DEFAULT_MODEL_ID)
+        if self.model_id not in SUPPORTED_MODELS:
+            raise ValueError(
+                f"Unsupported Bedrock model '{self.model_id}'. "
+                f"Choose from: {', '.join(SUPPORTED_MODELS)}"
+            )
 
-system_prompt = {
-    "text": f"{default_system_prompt} \nOnly return the easyread version.",
-}
+        region = region or os.getenv("AWS_REGION", self.DEFAULT_REGION)
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+        self.top_p = top_p
+        self.system_prompt = system_prompt
 
-
-def generate_easy_read(
-    content: str, model_id=model_id, system_prompt=None, context_info=None
-) -> str:
-
-    print(f"INFO: Generating easy read for '{model_id}' model.")
-
-    if model_id not in SUPPORTED_MODELS:
-        print(f"ERROR: Model '{model_id}' is not supported.")
-        return None
-
-    model_id = f"us.{model_id}"
-
-    if not system_prompt:
-        system_prompt = {
-            "text": f"{default_system_prompt} \nFollow the instruction and only return the easyread version.",
-        }
-    else:
-        system_prompt = {
-            "text": f"{system_prompt} \nOnly return the easyread version.",
-        }
-
-    if context_info is not None:
-        content = f"Here is a context for the main content:\n{context_info}\nI want you to convert the following to easyread version:\n{content}"
-
-    conversation = [
-        {"role": "user", "content": [{"text": content}]},
-    ]
-
-    try:
-        response = brt.converse(
-            modelId=model_id,
-            system=[system_prompt],
-            messages=conversation,
-            inferenceConfig={"maxTokens": 4096, "temperature": 0.5, "topP": 0.9},
+        # Fall back to boto3's default credential chain (shared config, instance
+        # role) when the env vars are absent, rather than forcing None.
+        self.client = boto3.client(
+            service_name="bedrock-runtime",
+            aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+            aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+            region_name=region,
         )
+        logger.info("BedrockDriver using %s in %s", self.model_id, region)
 
-        response_text = response["output"]["message"]["content"][0]["text"]
+    def generate_text(self, prompt: str) -> str:
+        """
+        Generate a completion for the given prompt.
 
-        return response_text
+        Args:
+            prompt: The full prompt text.
 
-    except (ClientError, Exception) as e:
-        print(f"ERROR: Can't invoke '{model_id}'. Reason: {e}")
-        # exit(1)
-        return ""
+        Returns:
+            The generated text, stripped of surrounding whitespace. Returns an
+            empty string if the call fails.
+        """
+        from botocore.exceptions import ClientError
 
+        request = {
+            "modelId": f"us.{self.model_id}",
+            "messages": [{"role": "user", "content": [{"text": prompt}]}],
+            "inferenceConfig": {
+                "maxTokens": self.max_tokens,
+                "temperature": self.temperature,
+                "topP": self.top_p,
+            },
+        }
+        if self.system_prompt:
+            request["system"] = [{"text": self.system_prompt}]
 
-def count_tokens(text: str) -> int:
-    return len(llama_tokenizer(text)["input_ids"])
+        try:
+            response = self.client.converse(**request)
+            return response["output"]["message"]["content"][0]["text"].strip()
+        except ClientError:
+            logger.exception("Bedrock converse call failed for %s", self.model_id)
+            return ""
 
 
 if __name__ == "__main__":
-    user_input = "Describe the purpose of a 'hello world' program in one line."
-    output = generate_easy_read(user_input)
-    print(output)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Generate text via AWS Bedrock")
+    parser.add_argument("prompt", type=str, help="Prompt to send")
+    parser.add_argument("--model", type=str, default=None, help="Bedrock model id")
+    args = parser.parse_args()
+
+    print(BedrockDriver(model_id=args.model).generate_text(args.prompt))
