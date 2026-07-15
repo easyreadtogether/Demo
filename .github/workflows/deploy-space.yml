@@ -57,5 +57,11 @@ jobs:
           hf upload "$SPACE_ID" . . \
             --repo-type space \
             --delete "*" \
-            --exclude ".git/*" ".github/*" "docs/*" "src/temp/*" ".gitattributes" "**/__pycache__/*" "*.pyc" \
+            --exclude ".git/*" \
+            --exclude ".github/*" \
+            --exclude "docs/*" \
+            --exclude "src/temp/*" \
+            --exclude ".gitattributes" \
+            --exclude "**/__pycache__/*" \
+            --exclude "*.pyc" \
             --commit-message "Deploy ${GITHUB_SHA::7} from ${GITHUB_REF_NAME}"
