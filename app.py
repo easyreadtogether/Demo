@@ -8,6 +8,7 @@ Run locally:
     python app.py
 """
 
+import base64
 import html
 import logging
 import os
@@ -45,23 +46,9 @@ LANGUAGES = {
 NLLB_LANGUAGES = {"sw", "swa", "luo", "ksl", "en", "eng"}
 NLLB_ONLY_LANGUAGES = {"ksl"}
 
-
-def check_language(translation_provider: str, code: str) -> None:
-    """Reject provider/language pairs that would silently return untranslated text."""
-    if not code:
-        return
-    if translation_provider == "nllb" and code not in NLLB_LANGUAGES:
-        raise gr.Error(
-            "The NLLB model only translates into Swahili, Luo and KSL gloss. "
-            "Pick one of those, or switch Translation to 'google'."
-        )
-    if code in NLLB_ONLY_LANGUAGES and translation_provider != "nllb":
-        raise gr.Error(
-            "Kenyan Sign Language gloss is only produced by the 'nllb' "
-            "translation provider. Switch Translation to 'nllb'."
-        )
-
 VOICES = ["af_heart", "af_bella", "am_michael", "bf_lily", "bm_george"]
+
+UPLOAD_TYPES = [".txt", ".md", ".markdown", ".docx", ".pdf"]
 
 SAMPLE_TEXT = """\
 ## Employment for Refugees
@@ -98,6 +85,49 @@ def get_tts():
     return _tts
 
 
+def check_language(translation_provider: str, code: str) -> None:
+    """Reject provider/language pairs that would silently return untranslated text."""
+    if not code:
+        return
+    if translation_provider == "nllb" and code not in NLLB_LANGUAGES:
+        raise gr.Error(
+            "The NLLB model only translates into Swahili, Luo and KSL gloss. "
+            "Pick one of those, or switch Translation to 'google'."
+        )
+    if code in NLLB_ONLY_LANGUAGES and translation_provider != "nllb":
+        raise gr.Error(
+            "Kenyan Sign Language gloss is only produced by the 'nllb' "
+            "translation provider. Switch Translation to 'nllb'."
+        )
+
+
+def read_upload(file_path: str | None) -> str:
+    """Extract plain text from an uploaded .txt/.md/.docx/.pdf document."""
+    if not file_path:
+        return gr.update()
+    path = Path(file_path)
+    ext = path.suffix.lower()
+
+    try:
+        if ext in (".txt", ".md", ".markdown"):
+            return path.read_text(encoding="utf-8", errors="ignore")
+        if ext == ".docx":
+            from docx import Document
+
+            doc = Document(str(path))
+            return "\n\n".join(p.text for p in doc.paragraphs if p.text.strip())
+        if ext == ".pdf":
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(path))
+            return "\n\n".join((page.extract_text() or "").strip() for page in reader.pages)
+    except Exception as exc:
+        logger.exception("Failed to read upload %s", path)
+        raise gr.Error(f"Could not read '{path.name}': {exc}")
+
+    raise gr.Error(f"Unsupported file type '{ext}'. Upload a .txt, .md, .docx or .pdf.")
+
+
 def icon_disk_path(image_path: str | None) -> Path | None:
     """Map a Controller image_path ("icons/<request_id>/<file>.png") onto disk."""
     if not image_path:
@@ -113,7 +143,7 @@ def render_sentences(state: dict) -> str:
     """Render the current sentences as an Easy Read preview."""
     sentences = state.get("sentences") or []
     if not sentences:
-        return "<p><em>No sentences yet — run <strong>Simplify</strong> first.</em></p>"
+        return "<p><em>No sentences yet — add text above and press <strong>Simplify</strong>.</em></p>"
 
     rows = []
     for item in sentences:
@@ -124,8 +154,6 @@ def render_sentences(state: dict) -> str:
 
         disk = icon_disk_path(item.get("image_path") or item.get("symbol_image_path"))
         if disk:
-            import base64
-
             encoded = base64.b64encode(disk.read_bytes()).decode()
             icon = f'<img src="data:image/png;base64,{encoded}" style="width:96px;height:96px;object-fit:contain;">'
         else:
@@ -157,7 +185,7 @@ def render_sentences(state: dict) -> str:
 
 def step_simplify(text, llm_provider, translation_provider, language_label):
     if not text or not text.strip():
-        raise gr.Error("Enter some text to simplify.")
+        raise gr.Error("Add some text — upload a document or paste it above.")
 
     target_language = LANGUAGES.get(language_label, "")
     check_language(translation_provider, target_language)
@@ -279,70 +307,88 @@ def step_export(state):
     return path
 
 
-with gr.Blocks(title="EasyRead") as demo:
+with gr.Blocks(title="GenAI for Easy Read") as demo:
     state = gr.State({})
 
     gr.Markdown(
-        "# 📖 EasyRead\n"
-        "Turn a document into Easy Read: short sentences, one idea each, "
-        "paired with an AAC symbol and optional audio."
+        "# GenAI for Easy Read: Open-Source Multimodal Solution\n"
+        "Convert documents into accessible Easy Read formats with simplified "
+        "text and supported symbols."
     )
 
+    # ---- Step 1: input ------------------------------------------------ #
+    gr.Markdown("## Step 1: Input Document or Text")
     with gr.Row():
         with gr.Column(scale=1):
+            upload = gr.File(
+                label="Upload Document",
+                file_types=UPLOAD_TYPES,
+                file_count="single",
+                type="filepath",
+            )
+            gr.Markdown(
+                "<span style='color:#888;font-size:13px;'>Supports .txt, .md, "
+                ".docx and .pdf — the text is loaded into the box on the right.</span>"
+            )
+        with gr.Column(scale=2):
             text_input = gr.Textbox(
-                label="Document text (Markdown)",
+                label="Or Paste Text Here",
+                placeholder="Enter your text here…",
                 value=SAMPLE_TEXT,
-                lines=12,
+                lines=10,
             )
-            with gr.Row():
-                llm_provider = gr.Dropdown(
-                    LLM_CHOICES, value="llama", label="LLM"
-                )
-                translation_provider = gr.Dropdown(
-                    TRANSLATION_CHOICES,
-                    value="google",
-                    label="Translation",
-                    info="'nllb' loads a 1.3B model on first use — slow to start "
-                    "on CPU, but it is the only option for Luo and KSL gloss.",
-                )
-            language = gr.Dropdown(
-                list(LANGUAGES), value="None (keep original)", label="Translate into"
-            )
-            simplify_btn = gr.Button("Simplify", variant="primary")
 
-            with gr.Accordion("Symbols and icons", open=False):
-                symbolset = gr.Dropdown(
-                    ["arasaac", "mulberry", "sclera"],
-                    value="arasaac",
-                    label="Symbol set",
-                )
-                use_ai = gr.Checkbox(
-                    label="Generate missing icons with the LoRA model",
-                    value=False,
-                    info="Slow on a CPU Space — several minutes per icon. "
-                    "Leave off to use Global Symbols only.",
-                )
-                illustrate_btn = gr.Button("Find symbols")
+    with gr.Row():
+        llm_provider = gr.Dropdown(LLM_CHOICES, value="llama", label="LLM")
+        translation_provider = gr.Dropdown(
+            TRANSLATION_CHOICES,
+            value="google",
+            label="Translation",
+            info="'nllb' loads a 1.3B model on first use — the only option for "
+            "Luo and KSL gloss.",
+        )
+        language = gr.Dropdown(
+            list(LANGUAGES), value="None (keep original)", label="Translate into"
+        )
 
-            with gr.Accordion("Read aloud", open=False):
-                voice = gr.Dropdown(VOICES, value="af_heart", label="Voice")
-                speed = gr.Slider(0.5, 1.5, value=0.9, step=0.05, label="Speed")
-                speak_btn = gr.Button("Read aloud")
-                audio_out = gr.Audio(label="Audio", type="filepath")
+    simplify_btn = gr.Button("Simplify", variant="primary", size="lg")
 
-        with gr.Column(scale=1):
-            preview = gr.HTML(
-                '<p><em>No sentences yet — run <strong>Simplify</strong> first.</em></p>'
-            )
-            with gr.Group(visible=False) as review_group:
-                with gr.Row():
-                    validate_btn = gr.Button("Validate")
-                    revise_btn = gr.Button("Revise")
-                    export_btn = gr.Button("Export DOCX")
-                feedback_out = gr.Markdown()
-                file_out = gr.File(label="Word document", visible=True)
+    # ---- Step 2: review ----------------------------------------------- #
+    gr.Markdown("## Step 2: Review Easy Read")
+    preview = gr.HTML(
+        "<p><em>No sentences yet — add text above and press "
+        "<strong>Simplify</strong>.</em></p>"
+    )
+    with gr.Group(visible=False) as review_group:
+        with gr.Row():
+            validate_btn = gr.Button("Validate")
+            revise_btn = gr.Button("Revise")
+            export_btn = gr.Button("Export DOCX")
+        feedback_out = gr.Markdown()
+        file_out = gr.File(label="Word document")
 
+    # ---- Step 3: symbols & audio -------------------------------------- #
+    with gr.Accordion("Step 3: Symbols and icons", open=False):
+        symbolset = gr.Dropdown(
+            ["arasaac", "mulberry", "sclera"], value="arasaac", label="Symbol set"
+        )
+        use_ai = gr.Checkbox(
+            label="Generate missing icons with the LoRA model",
+            value=False,
+            info="Slow on a CPU Space — several minutes per icon. Leave off to "
+            "use Global Symbols only.",
+        )
+        illustrate_btn = gr.Button("Find symbols")
+
+    with gr.Accordion("Read aloud", open=False):
+        with gr.Row():
+            voice = gr.Dropdown(VOICES, value="af_heart", label="Voice")
+            speed = gr.Slider(0.5, 1.5, value=0.9, step=0.05, label="Speed")
+        speak_btn = gr.Button("Read aloud")
+        audio_out = gr.Audio(label="Audio", type="filepath")
+
+    # ---- wiring ------------------------------------------------------- #
+    upload.upload(read_upload, inputs=[upload], outputs=[text_input])
     simplify_btn.click(
         step_simplify,
         inputs=[text_input, llm_provider, translation_provider, language],

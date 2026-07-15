@@ -28,5 +28,6 @@ kokoro
 numpy
 scipy
 
-# DOCX export
+# Document import (upload) and DOCX export
 python-docx
+pypdf
