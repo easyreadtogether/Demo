@@ -37,8 +37,7 @@ LANGUAGES = {
     "Kenyan Sign Language gloss": "ksl",
     "French": "fr",
     "Spanish": "es",
-    "Portuguese": "pt",
-    "Arabic": "ar",
+    "German": "de",
 }
 
 # The NLLB fine-tune (EzekielMW/LuoKslGloss) was only trained on these targets,
@@ -128,6 +127,44 @@ def read_upload(file_path: str | None) -> str:
     raise gr.Error(f"Unsupported file type '{ext}'. Upload a .txt, .md, .docx or .pdf.")
 
 
+TABLE_HEADERS = ["Sentence", "Image query", "Highlight"]
+
+
+def table_data(sentences: list[dict]) -> list[list]:
+    """Project sentences into editable rows: [sentence, image_prompt, highlighted]."""
+    return [
+        [s.get("sentence", ""), s.get("image_prompt", ""), bool(s.get("highlighted", False))]
+        for s in (sentences or [])
+    ]
+
+
+def sync_table(state: dict, rows) -> dict:
+    """Fold the user's table edits back into state['sentences'].
+
+    Downstream steps call this first so they always act on the edited text,
+    without depending on a change event having fired. Existing per-sentence
+    fields (e.g. image_path) are preserved positionally.
+    """
+    # gr.Dataframe(type="array") yields a list of rows; guard other shapes.
+    if rows is None:
+        return state
+    if hasattr(rows, "values"):  # a pandas DataFrame slipped through
+        rows = rows.values.tolist()
+
+    old = state.get("sentences", [])
+    merged = []
+    for i, row in enumerate(rows):
+        if not row or not str(row[0]).strip():
+            continue  # skip blank rows the user may have left behind
+        sent = dict(old[i]) if i < len(old) else {}
+        sent["sentence"] = str(row[0]).strip()
+        sent["image_prompt"] = str(row[1]).strip() if len(row) > 1 and row[1] is not None else ""
+        sent["highlighted"] = bool(row[2]) if len(row) > 2 else False
+        merged.append(sent)
+    state["sentences"] = merged
+    return state
+
+
 def icon_disk_path(image_path: str | None) -> Path | None:
     """Map a Controller image_path ("icons/<request_id>/<file>.png") onto disk."""
     if not image_path:
@@ -203,10 +240,19 @@ def step_simplify(text, llm_provider, translation_provider, language_label):
         "request_id": None,
         "feedback": "",
     }
-    return state, render_sentences(state), "", gr.update(visible=True)
+    # Populate the editable table; clear any stale illustrated preview/feedback.
+    return (
+        state,
+        table_data(state["sentences"]),
+        "",
+        gr.update(visible=True),
+        render_sentences({}),
+        gr.update(visible=False),
+    )
 
 
-def step_validate(state, llm_provider, translation_provider):
+def step_validate(state, rows, llm_provider, translation_provider):
+    state = sync_table(state, rows)
     if not state.get("sentences"):
         raise gr.Error("Run Simplify first.")
 
@@ -231,7 +277,8 @@ def step_validate(state, llm_provider, translation_provider):
     return state, banner + detail
 
 
-def step_revise(state, llm_provider, translation_provider):
+def step_revise(state, rows, llm_provider, translation_provider):
+    state = sync_table(state, rows)
     if not state.get("feedback"):
         raise gr.Error("Run Validate first — Revise consumes its feedback.")
 
@@ -248,10 +295,12 @@ def step_revise(state, llm_provider, translation_provider):
     revised = result.get("revised_sentences")
     if revised:
         state["sentences"] = revised
-    return state, render_sentences(state)
+    # Refresh the editable table with the revised sentences.
+    return state, table_data(state["sentences"])
 
 
-def step_illustrate(state, llm_provider, translation_provider, symbolset, use_ai):
+def step_illustrate(state, rows, llm_provider, translation_provider, symbolset, use_ai):
+    state = sync_table(state, rows)
     if not state.get("sentences"):
         raise gr.Error("Run Simplify first.")
 
@@ -274,7 +323,8 @@ def step_illustrate(state, llm_provider, translation_provider, symbolset, use_ai
     return state, render_sentences(state)
 
 
-def step_speak(state, voice, speed):
+def step_speak(state, rows, voice, speed):
+    state = sync_table(state, rows)
     if not state.get("sentences"):
         raise gr.Error("Run Simplify first.")
 
@@ -289,7 +339,8 @@ def step_speak(state, voice, speed):
     return out.name
 
 
-def step_export(state):
+def step_export(state, rows):
+    state = sync_table(state, rows)
     if not state.get("sentences"):
         raise gr.Error("Run Simplify first.")
 
@@ -353,19 +404,32 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
 
     simplify_btn = gr.Button("Simplify", variant="primary", size="lg")
 
-    # ---- Step 2: review ----------------------------------------------- #
-    gr.Markdown("## Step 2: Review Easy Read")
-    preview = gr.HTML(
-        "<p><em>No sentences yet — add text above and press "
-        "<strong>Simplify</strong>.</em></p>"
-    )
+    # ---- Step 2: review & edit ---------------------------------------- #
+    gr.Markdown("## Step 2: Review and Edit Easy Read")
     with gr.Group(visible=False) as review_group:
+        gr.Markdown(
+            "Edit any sentence, image query or highlight flag directly in the "
+            "table below, then Validate, Revise or move on to symbols."
+        )
+        table = gr.Dataframe(
+            headers=TABLE_HEADERS,
+            datatype=["str", "str", "bool"],
+            column_count=(3, "fixed"),
+            row_count=(1, "dynamic"),
+            type="array",
+            interactive=True,
+            wrap=True,
+            label="Easy Read sentences",
+        )
         with gr.Row():
             validate_btn = gr.Button("Validate")
             revise_btn = gr.Button("Revise")
             export_btn = gr.Button("Export DOCX")
         feedback_out = gr.Markdown()
         file_out = gr.File(label="Word document")
+    empty_hint = gr.Markdown(
+        "*No sentences yet — add text above and press **Simplify**.*"
+    )
 
     # ---- Step 3: symbols & audio -------------------------------------- #
     with gr.Accordion("Step 3: Symbols and icons", open=False):
@@ -379,6 +443,10 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
             "use Global Symbols only.",
         )
         illustrate_btn = gr.Button("Find symbols")
+        preview = gr.HTML(
+            "<p><em>Run <strong>Find symbols</strong> to see sentences with "
+            "their icons.</em></p>"
+        )
 
     with gr.Accordion("Read aloud", open=False):
         with gr.Row():
@@ -392,25 +460,25 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
     simplify_btn.click(
         step_simplify,
         inputs=[text_input, llm_provider, translation_provider, language],
-        outputs=[state, preview, feedback_out, review_group],
+        outputs=[state, table, feedback_out, review_group, preview, empty_hint],
     )
     validate_btn.click(
         step_validate,
-        inputs=[state, llm_provider, translation_provider],
+        inputs=[state, table, llm_provider, translation_provider],
         outputs=[state, feedback_out],
     )
     revise_btn.click(
         step_revise,
-        inputs=[state, llm_provider, translation_provider],
-        outputs=[state, preview],
+        inputs=[state, table, llm_provider, translation_provider],
+        outputs=[state, table],
     )
     illustrate_btn.click(
         step_illustrate,
-        inputs=[state, llm_provider, translation_provider, symbolset, use_ai],
+        inputs=[state, table, llm_provider, translation_provider, symbolset, use_ai],
         outputs=[state, preview],
     )
-    speak_btn.click(step_speak, inputs=[state, voice, speed], outputs=[audio_out])
-    export_btn.click(step_export, inputs=[state], outputs=[file_out])
+    speak_btn.click(step_speak, inputs=[state, table, voice, speed], outputs=[audio_out])
+    export_btn.click(step_export, inputs=[state, table], outputs=[file_out])
 
 
 if __name__ == "__main__":
