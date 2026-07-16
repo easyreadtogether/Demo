@@ -13,12 +13,21 @@ Usage:
     path = service.search_and_download("happy", "happy.png")
 """
 
+import re
 import requests
 from pathlib import Path
-from typing import Optional, Union
+from typing import Iterator, Optional, Union
 from logging import getLogger
 
 logger = getLogger(__name__)
+
+# Global Symbols does keyword matching, so the LLM's multi-word image prompts
+# (e.g. "Winner trophy") usually miss. Drop these connective words when falling
+# back to single-word queries.
+_STOPWORDS = {
+    "a", "an", "and", "at", "by", "for", "from", "in", "is", "are", "of", "on",
+    "or", "the", "to", "with", "into", "over", "your", "their",
+}
 
 
 class GlobalSymbolsService:
@@ -120,20 +129,38 @@ class GlobalSymbolsService:
         Returns:
             Path to the downloaded image, or None if no symbol found or download failed.
         """
-        results = self.search(query, symbolset=symbolset, language=language, limit=1)
+        # Try the full phrase first, then progressively simpler single-word
+        # queries, since keyword matching rarely hits on multi-word prompts.
+        for candidate in self._query_candidates(query):
+            results = self.search(candidate, symbolset=symbolset, language=language, limit=1)
+            if not results:
+                continue
 
-        if not results:
-            logger.warning(f"No symbols found for query: '{query}'")
-            return None
+            image_url = (results[0].get("picto") or {}).get("image_url")
+            if not image_url:
+                continue
 
-        symbol = results[0]
-        image_url = symbol.get("picto", {}).get("image_url")
+            if candidate != query:
+                logger.info("Matched '%s' via fallback term '%s'", query, candidate)
+            return self.download_image(image_url, output_path)
 
-        if not image_url:
-            logger.warning(f"No image URL found for symbol: {symbol}")
-            return None
+        logger.warning(f"No symbols found for query: '{query}' (including fallbacks)")
+        return None
 
-        return self.download_image(image_url, output_path)
+    @staticmethod
+    def _query_candidates(query: str) -> Iterator[str]:
+        """Yield the full query, then each significant word (longest first)."""
+        query = (query or "").strip()
+        if not query:
+            return
+        yield query
+
+        seen = {query.lower()}
+        words = [w for w in re.findall(r"[A-Za-z]+", query) if len(w) > 2 and w.lower() not in _STOPWORDS]
+        for word in sorted(words, key=len, reverse=True):
+            if word.lower() not in seen:
+                seen.add(word.lower())
+                yield word
 
 
 def download_symbol(
