@@ -508,7 +508,4 @@ if __name__ == "__main__":
         server_port=int(os.getenv("PORT", 7860)),
         allowed_paths=[str(ICON_DIR)],
         theme=gr.themes.Soft(),
-        # Gradio 6 enables SSR by default on Spaces, which can leave a large
-        # empty scroll area below the app. Render client-side instead.
-        ssr_mode=False,
     )
