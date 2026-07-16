@@ -18,15 +18,15 @@ from logging import getLogger
 
 logger = getLogger(__name__)
 
-# EasyRead LoRA adapter published on the Hub. The adapter can also be loaded from
-# the bundled src/weights/ directory as a fallback (see __init__).
-DEFAULT_LORA_MODEL_ID = "easyreadtogether/easyread-dsl"
+# SD 1.5 base the LoRA was trained on. runwayml/stable-diffusion-v1-5 was removed
+# from the Hub; stable-diffusion-v1-5/stable-diffusion-v1-5 is the ungated mirror.
+DEFAULT_BASE_MODEL_ID = "stable-diffusion-v1-5/stable-diffusion-v1-5"
 
 
 class IconGenerator:
     """Generate EasyRead-style pictogram icons from text prompts."""
 
-    DEFAULT_BASE_MODEL = "runwayml/stable-diffusion-v1-5"
+    DEFAULT_BASE_MODEL = DEFAULT_BASE_MODEL_ID
     DEFAULT_NEGATIVE_PROMPT = "blurry, photo, photograph, realistic, complex, detailed background"
 
     def __init__(
@@ -64,11 +64,15 @@ class IconGenerator:
         self.device = device
         self.instance_token = instance_token
 
-        # LoRA source: an explicit path/repo, else the Hub model id (overridable
-        # via ICON_LORA_MODEL_ID), with the bundled src/weights/ as a fallback.
-        if lora_weights_path is None:
-            lora_weights_path = os.getenv("ICON_LORA_MODEL_ID", DEFAULT_LORA_MODEL_ID)
+        # Base SD 1.5 model, overridable via ICON_BASE_MODEL.
+        base_model = os.getenv("ICON_BASE_MODEL", base_model)
+
+        # LoRA source: the bundled src/weights/ adapter by default. Override with
+        # a Hub repo id or path via ICON_LORA_MODEL_ID; _load_lora still falls
+        # back to the bundled weights if an override fails to load.
         local_weights = Path(__file__).parent.parent / "weights"
+        if lora_weights_path is None:
+            lora_weights_path = os.getenv("ICON_LORA_MODEL_ID") or str(local_weights)
 
         print(f"Loading base model: {base_model}")
         print(f"Device: {device}")

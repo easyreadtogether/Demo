@@ -46,6 +46,10 @@ are *not* GitHub secrets — the deploy job only uploads files, it never runs th
 Symbol lookup (Global Symbols) and Google translation (`deep-translator`) need
 no credentials.
 
+Icon generation (opt-in) uses the bundled EasyRead LoRA in `src/weights/` on the
+SD 1.5 base `stable-diffusion-v1-5/stable-diffusion-v1-5`. Override either with
+`ICON_LORA_MODEL_ID` / `ICON_BASE_MODEL`.
+
 ## Local development
 
 ```bash
