@@ -29,6 +29,18 @@ _STOPWORDS = {
     "or", "the", "to", "with", "into", "over", "your", "their",
 }
 
+# Generic/abstract words that tend to exist in the symbol set but give an
+# unhelpful icon (e.g. "marks" -> a scale, "steps" -> footprints). Try the more
+# concrete words in a prompt first, and only fall back to these last.
+_WEAK_WORDS = {
+    "result", "results", "step", "steps", "process", "detail", "details",
+    "information", "info", "thing", "things", "way", "ways", "part", "parts",
+    "level", "levels", "mark", "marks", "score", "scores", "system", "area",
+    "group", "number", "numbers", "list", "point", "points", "item", "items",
+    "next", "top", "best", "more", "new", "good", "form", "type", "kind",
+    "status", "update", "updates", "note", "notes", "gets", "get",
+}
+
 
 class GlobalSymbolsService:
     """Query and download symbols from Global Symbols API."""
@@ -149,7 +161,12 @@ class GlobalSymbolsService:
 
     @staticmethod
     def _query_candidates(query: str) -> Iterator[str]:
-        """Yield the full query, then each significant word (longest first)."""
+        """Yield the full query, then concrete words, then generic words.
+
+        Within each group, longer words come first (they tend to be more
+        specific). This makes "Best candidate chosen by marks" resolve via
+        "candidate" rather than "marks".
+        """
         query = (query or "").strip()
         if not query:
             return
@@ -157,7 +174,9 @@ class GlobalSymbolsService:
 
         seen = {query.lower()}
         words = [w for w in re.findall(r"[A-Za-z]+", query) if len(w) > 2 and w.lower() not in _STOPWORDS]
-        for word in sorted(words, key=len, reverse=True):
+        concrete = sorted((w for w in words if w.lower() not in _WEAK_WORDS), key=len, reverse=True)
+        generic = sorted((w for w in words if w.lower() in _WEAK_WORDS), key=len, reverse=True)
+        for word in (*concrete, *generic):
             if word.lower() not in seen:
                 seen.add(word.lower())
                 yield word

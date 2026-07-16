@@ -301,28 +301,47 @@ def step_revise(state, rows, llm_provider, translation_provider):
     return state, table_data(state["sentences"])
 
 
-def step_illustrate(state, rows, llm_provider, translation_provider, symbolset, use_ai):
+def _missing(sentences: list[dict]) -> list[dict]:
+    """Sentences that don't yet have a usable icon on disk."""
+    return [s for s in sentences if not icon_disk_path(s.get("image_path"))]
+
+
+def _generate_button_update(sentences: list[dict]):
+    """Show/hide the 'generate missing images' button based on remaining misses."""
+    n = len(_missing(sentences))
+    if n:
+        return gr.update(visible=True, value=f"Generate images for {n} missing icon(s)")
+    return gr.update(visible=False)
+
+
+def step_find_symbols(state, rows, llm_provider, translation_provider, symbolset):
     state = sync_table(state, rows)
     if not state.get("sentences"):
         raise gr.Error("Run Simplify first.")
 
     controller = get_controller(llm_provider, translation_provider)
+    result = controller.search_symbols(state["sentences"], symbolset=symbolset)
+    state["request_id"] = result["request_id"]
+    for sentence, found in zip(state["sentences"], result["results"]):
+        sentence["image_path"] = found.get("symbol_image_path")
 
-    if use_ai:
-        # generate_icons() looks up Global Symbols first and falls back to the
-        # local LoRA generator for anything it cannot find.
-        result = controller.generate_icons(
-            state["sentences"], symbolset=symbolset, use_global_symbols=True
-        )
-        state["sentences"] = result["icons"]
-        state["request_id"] = result["request_id"]
-    else:
-        result = controller.search_symbols(state["sentences"], symbolset=symbolset)
-        state["request_id"] = result["request_id"]
-        for sentence, found in zip(state["sentences"], result["results"]):
-            sentence["image_path"] = found.get("symbol_image_path")
+    # Offer AI generation for whatever symbol search couldn't match.
+    return state, render_sentences(state), _generate_button_update(state["sentences"])
 
-    return state, render_sentences(state)
+
+def step_generate_missing(state, llm_provider, translation_provider):
+    if not state.get("sentences"):
+        raise gr.Error("Run Simplify first.")
+
+    misses = _missing(state["sentences"])
+    if not misses:
+        return state, render_sentences(state), gr.update(visible=False)
+
+    controller = get_controller(llm_provider, translation_provider)
+    # Generate (no symbol lookup) for just the misses; mutates them in place.
+    controller.generate_icons(misses, use_global_symbols=False)
+
+    return state, render_sentences(state), _generate_button_update(state["sentences"])
 
 
 def step_speak(state, rows, voice, speed):
@@ -437,31 +456,34 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         "*No sentences yet — add text above and press **Simplify**.*"
     )
 
-    # ---- Step 3: symbols & audio -------------------------------------- #
-    with gr.Accordion("Step 3: Symbols and icons", open=False):
+    # ---- Step 3: symbols & icons -------------------------------------- #
+    gr.Markdown("## Step 3: Symbols and Icons")
+    with gr.Row():
         symbolset = gr.Dropdown(
             ["arasaac", "mulberry", "sclera"], value="arasaac", label="Symbol set"
         )
-        use_ai = gr.Checkbox(
-            label="Generate missing icons with the LoRA model",
-            value=False,
-            info="Slow on a CPU Space — several minutes per icon. Leave off to "
-            "use Global Symbols only.",
-        )
-        illustrate_btn = gr.Button("Find symbols")
-    # Results live outside the accordion: a tall, dynamically-filled HTML block
-    # inside an Accordion mis-sizes and leaves a large empty scroll area below.
+    illustrate_btn = gr.Button("Find symbols")
     preview = gr.HTML(
-        "<p><em>Run <strong>Find symbols</strong> in Step 3 to see sentences "
-        "with their icons.</em></p>"
+        "<p><em>Run <strong>Find symbols</strong> to see sentences with "
+        "their icons.</em></p>"
+    )
+    # Appears only when symbol search leaves gaps, so generation stays a
+    # deliberate opt-in (it's slow on a CPU Space).
+    generate_missing_btn = gr.Button(
+        "Generate images for missing icons", variant="secondary", visible=False
+    )
+    gr.Markdown(
+        "<span style='color:#888;font-size:13px;'>Image generation runs the LoRA "
+        "model on the CPU Space — expect a few minutes per missing icon.</span>"
     )
 
-    with gr.Accordion("Read aloud", open=False):
-        with gr.Row():
-            voice = gr.Dropdown(VOICES, value="af_heart", label="Voice")
-            speed = gr.Slider(0.5, 1.5, value=0.9, step=0.05, label="Speed")
-        speak_btn = gr.Button("Read aloud")
-        audio_out = gr.Audio(label="Audio", type="filepath")
+    # ---- Read aloud --------------------------------------------------- #
+    gr.Markdown("## Read Aloud")
+    with gr.Row():
+        voice = gr.Dropdown(VOICES, value="af_heart", label="Voice")
+        speed = gr.Slider(0.5, 1.5, value=0.9, step=0.05, label="Speed")
+    speak_btn = gr.Button("Read aloud")
+    audio_out = gr.Audio(label="Audio", type="filepath")
 
     # ---- Step 4: export (final step) ---------------------------------- #
     gr.Markdown("## Step 4: Export to Word")
@@ -492,10 +514,16 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         outputs=[state, table],
     )
     illustrate_btn.click(
-        step_illustrate,
-        inputs=[state, table, llm_provider, translation_provider, symbolset, use_ai],
-        outputs=[state, preview],
+        step_find_symbols,
+        inputs=[state, table, llm_provider, translation_provider, symbolset],
+        outputs=[state, preview, generate_missing_btn],
         # Auto-scroll to the results so they aren't lost below the fold.
+        scroll_to_output=True,
+    )
+    generate_missing_btn.click(
+        step_generate_missing,
+        inputs=[state, llm_provider, translation_provider],
+        outputs=[state, preview, generate_missing_btn],
         scroll_to_output=True,
     )
     speak_btn.click(step_speak, inputs=[state, table, voice, speed], outputs=[audio_out])
