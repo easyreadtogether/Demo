@@ -449,10 +449,12 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
             "use Global Symbols only.",
         )
         illustrate_btn = gr.Button("Find symbols")
-        preview = gr.HTML(
-            "<p><em>Run <strong>Find symbols</strong> to see sentences with "
-            "their icons.</em></p>"
-        )
+    # Results live outside the accordion: a tall, dynamically-filled HTML block
+    # inside an Accordion mis-sizes and leaves a large empty scroll area below.
+    preview = gr.HTML(
+        "<p><em>Run <strong>Find symbols</strong> in Step 3 to see sentences "
+        "with their icons.</em></p>"
+    )
 
     with gr.Accordion("Read aloud", open=False):
         with gr.Row():
@@ -503,4 +505,7 @@ if __name__ == "__main__":
         server_port=int(os.getenv("PORT", 7860)),
         allowed_paths=[str(ICON_DIR)],
         theme=gr.themes.Soft(),
+        # Gradio 6 enables SSR by default on Spaces, which can leave a large
+        # empty scroll area below the app. Render client-side instead.
+        ssr_mode=False,
     )
