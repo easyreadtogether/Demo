@@ -479,6 +479,7 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         step_simplify,
         inputs=[text_input, llm_provider, translation_provider, language],
         outputs=[state, table, feedback_out, review_group, preview, empty_hint, export_group],
+        scroll_to_output=True,
     )
     validate_btn.click(
         step_validate,
@@ -494,6 +495,8 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         step_illustrate,
         inputs=[state, table, llm_provider, translation_provider, symbolset, use_ai],
         outputs=[state, preview],
+        # Auto-scroll to the results so they aren't lost below the fold.
+        scroll_to_output=True,
     )
     speak_btn.click(step_speak, inputs=[state, table, voice, speed], outputs=[audio_out])
     export_btn.click(step_export, inputs=[state, table], outputs=[file_out])
