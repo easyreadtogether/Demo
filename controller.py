@@ -47,7 +47,7 @@ PROMPTS_DIR = BASE_DIR / "src" / "prompts"
 ICON_OUTPUT_PATH = BASE_DIR / "src" / "temp"
 
 # Supported providers (used for validation / friendly errors).
-LLM_PROVIDERS = ("llama", "gemini", "bedrock")
+LLM_PROVIDERS = ("hf", "llama", "gemini", "bedrock")
 TRANSLATION_PROVIDERS = ("nllb", "google", "gemini")
 
 
@@ -62,12 +62,13 @@ class Controller:
 
     def __init__(
         self,
-        llm_provider: str = "llama",
+        llm_provider: str = "hf",
         translation_provider: str = "nllb",
     ):
         """
         Args:
-            llm_provider: One of ``LLM_PROVIDERS``. Default ``"llama"`` (Bedrock).
+            llm_provider: One of ``LLM_PROVIDERS``. Default ``"hf"`` (Llama via
+                Hugging Face Inference Providers).
             translation_provider: One of ``TRANSLATION_PROVIDERS``. Default
                 ``"nllb"``.
         """
@@ -104,6 +105,9 @@ class Controller:
     @staticmethod
     def _make_llm(provider: str):
         """Instantiate the chosen LLM driver. Each exposes generate_text(prompt)."""
+        if provider == "hf":
+            from src.services.hf_inference import HFInferenceDriver
+            return HFInferenceDriver()
         if provider == "llama":
             from src.services.llama_3_70b import LlamaDriver
             return LlamaDriver()
@@ -409,7 +413,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="EasyRead controller — simplify markdown into Easy Read")
     parser.add_argument("text", type=str, help="Markdown/text to simplify")
-    parser.add_argument("--llm", type=str, default="llama", choices=LLM_PROVIDERS, help="LLM provider")
+    parser.add_argument("--llm", type=str, default="hf", choices=LLM_PROVIDERS, help="LLM provider")
     parser.add_argument("--translation", type=str, default="nllb", choices=TRANSLATION_PROVIDERS, help="Translation provider")
     parser.add_argument("--target-language", type=str, default=None, help="Optional target language code (e.g. sw)")
 

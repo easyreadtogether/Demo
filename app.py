@@ -27,7 +27,7 @@ BASE_DIR = Path(__file__).resolve().parent
 ICON_DIR = BASE_DIR / "src" / "temp"
 ICON_DIR.mkdir(parents=True, exist_ok=True)
 
-LLM_CHOICES = ["llama", "gemini", "bedrock"]
+LLM_CHOICES = ["hf", "llama", "gemini", "bedrock"]
 TRANSLATION_CHOICES = ["google", "gemini", "nllb"]
 
 LANGUAGES = {
@@ -390,7 +390,13 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
             )
 
     with gr.Row():
-        llm_provider = gr.Dropdown(LLM_CHOICES, value="llama", label="LLM")
+        llm_provider = gr.Dropdown(
+            LLM_CHOICES,
+            value="hf",
+            label="LLM",
+            info="'hf' runs Llama via Hugging Face Inference (needs HF_TOKEN). "
+            "'llama'/'bedrock' use AWS; 'gemini' uses a Google key.",
+        )
         translation_provider = gr.Dropdown(
             TRANSLATION_CHOICES,
             value="google",

@@ -34,6 +34,9 @@ are *not* GitHub secrets — the deploy job only uploads files, it never runs th
 
 | Secret | Needed for |
 | --- | --- |
+| `HF_TOKEN` | **`hf` provider (default)** — Llama via HF Inference Providers. Fine-grained token with "Make calls to Inference Providers"; your account must have accepted the Llama 3.3 license |
+| `HF_MODEL_ID` | optional, defaults to `meta-llama/Llama-3.3-70B-Instruct` |
+| `HF_INFERENCE_PROVIDER` | optional, defaults to `auto` (e.g. `together`, `fireworks`) |
 | `AWS_ACCESS_KEY_ID` | `llama` and `bedrock` providers (AWS Bedrock) |
 | `AWS_SECRET_ACCESS_KEY` | `llama` and `bedrock` providers |
 | `AWS_REGION` | optional, defaults to `us-east-1` |
