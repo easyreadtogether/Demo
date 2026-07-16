@@ -240,7 +240,8 @@ def step_simplify(text, llm_provider, translation_provider, language_label):
         "request_id": None,
         "feedback": "",
     }
-    # Populate the editable table; clear any stale illustrated preview/feedback.
+    # Populate the editable table; clear any stale illustrated preview/feedback,
+    # reveal the review and export steps, hide the empty hint.
     return (
         state,
         table_data(state["sentences"]),
@@ -248,6 +249,7 @@ def step_simplify(text, llm_provider, translation_provider, language_label):
         gr.update(visible=True),
         render_sentences({}),
         gr.update(visible=False),
+        gr.update(visible=True),
     )
 
 
@@ -430,9 +432,7 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         with gr.Row():
             validate_btn = gr.Button("Validate")
             revise_btn = gr.Button("Revise")
-            export_btn = gr.Button("Export DOCX")
         feedback_out = gr.Markdown()
-        file_out = gr.File(label="Word document")
     empty_hint = gr.Markdown(
         "*No sentences yet — add text above and press **Simplify**.*"
     )
@@ -461,12 +461,22 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         speak_btn = gr.Button("Read aloud")
         audio_out = gr.Audio(label="Audio", type="filepath")
 
+    # ---- Step 4: export (final step) ---------------------------------- #
+    gr.Markdown("## Step 4: Export to Word")
+    with gr.Group(visible=False) as export_group:
+        gr.Markdown(
+            "The final step: download the reviewed Easy Read document — sentences "
+            "with their icons — as a Word (.docx) file."
+        )
+        export_btn = gr.Button("Export to Word (.docx)", variant="primary")
+        file_out = gr.File(label="Easy Read document")
+
     # ---- wiring ------------------------------------------------------- #
     upload.upload(read_upload, inputs=[upload], outputs=[text_input])
     simplify_btn.click(
         step_simplify,
         inputs=[text_input, llm_provider, translation_provider, language],
-        outputs=[state, table, feedback_out, review_group, preview, empty_hint],
+        outputs=[state, table, feedback_out, review_group, preview, empty_hint, export_group],
     )
     validate_btn.click(
         step_validate,

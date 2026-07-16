@@ -9,6 +9,7 @@ Usage:
     image.save("output.png")
 """
 
+import os
 import torch
 from pathlib import Path
 from typing import Optional, Union, List
@@ -16,6 +17,10 @@ from PIL import Image
 from logging import getLogger
 
 logger = getLogger(__name__)
+
+# EasyRead LoRA adapter published on the Hub. The adapter can also be loaded from
+# the bundled src/weights/ directory as a fallback (see __init__).
+DEFAULT_LORA_MODEL_ID = "easyreadtogether/easyread-dsl"
 
 
 class IconGenerator:
@@ -59,9 +64,11 @@ class IconGenerator:
         self.device = device
         self.instance_token = instance_token
 
-        # Default to model/ in project root
+        # LoRA source: an explicit path/repo, else the Hub model id (overridable
+        # via ICON_LORA_MODEL_ID), with the bundled src/weights/ as a fallback.
         if lora_weights_path is None:
-            lora_weights_path = Path(__file__).parent.parent / "weights"
+            lora_weights_path = os.getenv("ICON_LORA_MODEL_ID", DEFAULT_LORA_MODEL_ID)
+        local_weights = Path(__file__).parent.parent / "weights"
 
         print(f"Loading base model: {base_model}")
         print(f"Device: {device}")
@@ -80,18 +87,37 @@ class IconGenerator:
             self.pipeline.scheduler.config
         )
 
-        # Load LoRA weights
-        if lora_weights_path and Path(lora_weights_path).exists():
-            print(f"Loading LoRA weights from: {lora_weights_path}")
-            self.pipeline.unet = PeftModel.from_pretrained(
-                self.pipeline.unet,
-                lora_weights_path
-            )
+        # Load LoRA weights. PeftModel.from_pretrained accepts a Hub repo id or a
+        # local path. Try the configured source first; if that fails (e.g. the
+        # Hub repo has no adapter yet), fall back to the bundled local weights so
+        # the demo still runs.
+        loaded_from = self._load_lora(PeftModel, lora_weights_path, local_weights)
+        if loaded_from:
+            print(f"Loaded LoRA weights from: {loaded_from}")
         else:
             print("No LoRA weights found, using base model")
 
         self.pipeline = self.pipeline.to(device)
         self.pipeline.enable_attention_slicing()
+
+    def _load_lora(self, PeftModel, primary, local_weights) -> Optional[str]:
+        """Attach LoRA weights from ``primary``, falling back to ``local_weights``.
+
+        Returns the source that succeeded, or None if the base model is used.
+        """
+        candidates = [primary]
+        if str(local_weights) != str(primary) and local_weights.exists():
+            candidates.append(str(local_weights))
+
+        for source in candidates:
+            if not source:
+                continue
+            try:
+                self.pipeline.unet = PeftModel.from_pretrained(self.pipeline.unet, source)
+                return source
+            except Exception as exc:
+                logger.warning("Could not load LoRA from '%s': %s", source, exc)
+        return None
 
         print("Model loaded successfully!")
 
