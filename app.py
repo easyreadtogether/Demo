@@ -329,7 +329,7 @@ def step_find_symbols(state, rows, llm_provider, translation_provider, symbolset
     return state, render_sentences(state), _generate_button_update(state["sentences"])
 
 
-def step_generate_missing(state, rows, llm_provider, translation_provider, symbolset):
+def step_generate_missing(state, rows, llm_provider, translation_provider):
     state = sync_table(state, rows)
     if not state.get("sentences"):
         raise gr.Error("Run Simplify first.")
@@ -339,10 +339,9 @@ def step_generate_missing(state, rows, llm_provider, translation_provider, symbo
         return state, render_sentences(state), gr.update(visible=False)
 
     controller = get_controller(llm_provider, translation_provider)
-    # For each still-missing sentence, search Global Symbols once more (this picks
-    # up any prompt the user edited in the table) and only fall back to the LoRA
-    # generator when there is still no match. Mutates the miss dicts in place.
-    controller.generate_icons(misses, symbolset=symbolset, use_global_symbols=True)
+    # Generation only — no symbol lookup (Find symbols is the separate search
+    # step). Uses the current, table-synced prompt for each missing sentence.
+    controller.generate_icons(misses, use_global_symbols=False)
 
     return state, render_sentences(state), _generate_button_update(state["sentences"])
 
@@ -525,7 +524,7 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
     )
     generate_missing_btn.click(
         step_generate_missing,
-        inputs=[state, table, llm_provider, translation_provider, symbolset],
+        inputs=[state, table, llm_provider, translation_provider],
         outputs=[state, preview, generate_missing_btn],
         scroll_to_output=True,
     )
