@@ -241,7 +241,8 @@ def step_simplify(text, llm_provider, translation_provider, language_label):
         "feedback": "",
     }
     # Populate the editable table; clear any stale illustrated preview/feedback,
-    # reveal the review and export steps, hide the empty hint.
+    # reveal the review and export steps, hide the empty hint, and hide the
+    # generate button until symbols have been searched for this document.
     return (
         state,
         table_data(state["sentences"]),
@@ -250,6 +251,7 @@ def step_simplify(text, llm_provider, translation_provider, language_label):
         render_sentences({}),
         gr.update(visible=False),
         gr.update(visible=True),
+        gr.update(visible=False),
     )
 
 
@@ -307,11 +309,17 @@ def _missing(sentences: list[dict]) -> list[dict]:
 
 
 def _generate_button_update(sentences: list[dict]):
-    """Show/hide the 'generate missing images' button based on remaining misses."""
+    """Reveal the generate step after a search, labelled with how many gaps remain.
+
+    Shown even at zero gaps so 'search then generate' reads as two clear steps.
+    """
     n = len(_missing(sentences))
-    if n:
-        return gr.update(visible=True, value=f"Generate images for {n} missing icon(s)")
-    return gr.update(visible=False)
+    label = (
+        f"Generate images for {n} missing icon(s)"
+        if n
+        else "Generate images for missing icons"
+    )
+    return gr.update(visible=True, value=label)
 
 
 def step_find_symbols(state, rows, llm_provider, translation_provider, symbolset):
@@ -336,7 +344,8 @@ def step_generate_missing(state, rows, llm_provider, translation_provider):
 
     misses = _missing(state["sentences"])
     if not misses:
-        return state, render_sentences(state), gr.update(visible=False)
+        gr.Info("Every sentence already has a symbol — nothing to generate.")
+        return state, render_sentences(state), _generate_button_update(state["sentences"])
 
     controller = get_controller(llm_provider, translation_provider)
     # Generation only — no symbol lookup (Find symbols is the separate search
@@ -502,7 +511,8 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
     simplify_btn.click(
         step_simplify,
         inputs=[text_input, llm_provider, translation_provider, language],
-        outputs=[state, table, feedback_out, review_group, preview, empty_hint, export_group],
+        outputs=[state, table, feedback_out, review_group, preview, empty_hint,
+                 export_group, generate_missing_btn],
         scroll_to_output=True,
     )
     validate_btn.click(
