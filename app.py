@@ -12,6 +12,7 @@ import base64
 import html
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -365,10 +366,14 @@ def step_speak(state, rows, voice, speed):
     if buffer is None:
         raise gr.Error("Speech synthesis failed — check the Space logs.")
 
-    out = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-    out.write(buffer.read())
-    out.close()
-    return out.name
+    # Write under a readable name so the downloaded file isn't called tmpXXXX.wav.
+    safe_title = re.sub(r"[^A-Za-z0-9._-]+", "_", state.get("title") or "easyread").strip("_")
+    out_dir = Path(tempfile.mkdtemp(prefix="easyread_audio_"))
+    out_path = out_dir / f"{safe_title or 'easyread'}.wav"
+    out_path.write_bytes(buffer.read())
+
+    # Same file drives the inline player and the download.
+    return str(out_path), str(out_path)
 
 
 def step_export(state, rows):
@@ -495,6 +500,7 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         speed = gr.Slider(0.5, 1.5, value=0.9, step=0.05, label="Speed")
     speak_btn = gr.Button("Read aloud")
     audio_out = gr.Audio(label="Audio", type="filepath")
+    audio_file_out = gr.File(label="Download audio (.wav)")
 
     # ---- Step 4: export (final step) ---------------------------------- #
     gr.Markdown("## Step 4: Export to Word")
@@ -538,7 +544,11 @@ with gr.Blocks(title="GenAI for Easy Read") as demo:
         outputs=[state, preview, generate_missing_btn],
         scroll_to_output=True,
     )
-    speak_btn.click(step_speak, inputs=[state, table, voice, speed], outputs=[audio_out])
+    speak_btn.click(
+        step_speak,
+        inputs=[state, table, voice, speed],
+        outputs=[audio_out, audio_file_out],
+    )
     export_btn.click(step_export, inputs=[state, table], outputs=[file_out])
 
 
