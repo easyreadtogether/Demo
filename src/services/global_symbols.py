@@ -30,8 +30,9 @@ _STOPWORDS = {
 }
 
 # Generic/abstract words that tend to exist in the symbol set but give an
-# unhelpful icon (e.g. "marks" -> a scale, "steps" -> footprints). Try the more
-# concrete words in a prompt first, and only fall back to these last.
+# unhelpful icon (e.g. "marks" -> a scale, "steps" -> footprints). A match found
+# only via one of these is a weak match, so we don't fall back to them at all —
+# the sentence stays a miss and is offered for image generation instead.
 _WEAK_WORDS = {
     "result", "results", "step", "steps", "process", "detail", "details",
     "information", "info", "thing", "things", "way", "ways", "part", "parts",
@@ -161,11 +162,11 @@ class GlobalSymbolsService:
 
     @staticmethod
     def _query_candidates(query: str) -> Iterator[str]:
-        """Yield the full query, then concrete words, then generic words.
+        """Yield the full query, then its concrete words (longest first).
 
-        Within each group, longer words come first (they tend to be more
-        specific). This makes "Best candidate chosen by marks" resolve via
-        "candidate" rather than "marks".
+        Generic words are deliberately excluded: a symbol found only via one of
+        them ("marks" -> a scale) is a weak match, and we would rather report no
+        match so the sentence is offered for image generation instead.
         """
         query = (query or "").strip()
         if not query:
@@ -173,10 +174,11 @@ class GlobalSymbolsService:
         yield query
 
         seen = {query.lower()}
-        words = [w for w in re.findall(r"[A-Za-z]+", query) if len(w) > 2 and w.lower() not in _STOPWORDS]
-        concrete = sorted((w for w in words if w.lower() not in _WEAK_WORDS), key=len, reverse=True)
-        generic = sorted((w for w in words if w.lower() in _WEAK_WORDS), key=len, reverse=True)
-        for word in (*concrete, *generic):
+        words = [
+            w for w in re.findall(r"[A-Za-z]+", query)
+            if len(w) > 2 and w.lower() not in _STOPWORDS and w.lower() not in _WEAK_WORDS
+        ]
+        for word in sorted(words, key=len, reverse=True):
             if word.lower() not in seen:
                 seen.add(word.lower())
                 yield word
