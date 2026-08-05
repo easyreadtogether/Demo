@@ -1,0 +1,23 @@
+digraph symbols {
+  rankdir=TB;
+  bgcolor="transparent";
+  nodesep=0.4; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, penwidth=1.4, margin="0.14,0.09"];
+  edge [color="#5a6b8c", penwidth=1.4, arrowsize=0.8, fontname="Helvetica", fontsize=10, fontcolor="#444444"];
+  prompt  [shape=box, style="rounded,filled", fillcolor="#eaf1fb", color="#3b5b92", label="Sentence image prompt\n(e.g. \"Best candidate chosen by marks\")"];
+  full    [shape=diamond, style="filled", fillcolor="#fff3d6", color="#b5762a", label="Full phrase\nmatches a symbol?"];
+  concrete[shape=diamond, style="filled", fillcolor="#fff3d6", color="#b5762a", label="Any concrete word\nmatches a symbol?\n(generic words skipped)"];
+  useSym  [shape=box, style="rounded,filled", fillcolor="#eaf7ee", color="#2f7d4f", label="Use retrieved symbol"];
+  miss    [shape=box, style="rounded,filled", fillcolor="#fdece0", color="#b5762a", label="Marked as a gap\n(placeholder shown)"];
+  offer   [shape=box, style="rounded,filled", fillcolor="#f1ecfb", color="#6a4ca0", label="\"Generate images for N missing icons\" offered"];
+  gen     [shape=box, style="rounded,filled", fillcolor="#f1ecfb", color="#6a4ca0", label="On demand: LoRA generates an icon"];
+  prompt -> full;
+  full -> useSym [label="yes", color="#2f7d4f"];
+  full -> concrete [label="no"];
+  concrete -> useSym [label="yes", color="#2f7d4f"];
+  concrete -> miss [label="no"];
+  miss -> offer -> gen;
+  legend [shape=note, fillcolor="#fbfbf5", color="#999999", fontsize=9, fontname="Helvetica",
+          label="A match found only via a generic word (\"marks\", \"steps\") is treated as a gap,\lnot a match, so the user is offered generation instead of a misleading icon.\l"];
+  { rank=sink; legend }
+}

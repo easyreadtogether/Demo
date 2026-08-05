@@ -1,0 +1,20 @@
+digraph deploy {
+  rankdir=TB;
+  bgcolor="transparent";
+  nodesep=0.3; ranksep=0.55;
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11,
+        penwidth=1.3, margin="0.15,0.1"];
+  edge [color="#5a6b8c", penwidth=1.3, arrowsize=0.8, fontname="Helvetica", fontsize=9, fontcolor="#555555"];
+  push   [label="git push\n(hugging_face branch)", fillcolor="#e7ecf5", color="#3b5b92"];
+  ga     [label="GitHub Actions\ndeploy-space.yml", fillcolor="#eaf1fb", color="#3b5b92"];
+  oidc   [label="OIDC ID token\n(permissions: id-token)", fillcolor="#fff3d6", color="#b5762a"];
+  exch   [label="HF /oauth/token\nTrusted Publisher exchange", fillcolor="#fff3d6", color="#b5762a"];
+  token  [label="Short-lived HF token\n(1 hour, Space-scoped)", fillcolor="#eaf7ee", color="#2f7d4f"];
+  upload [label="hf upload\n--repo-type space", fillcolor="#eaf7ee", color="#2f7d4f"];
+  build  [label="Space build\n(Python 3.12)", fillcolor="#f1ecfb", color="#6a4ca0"];
+  app    [label="Running Gradio app\non HF Spaces", fillcolor="#dfe9fb", color="#2c4a80", penwidth=2];
+  push -> ga -> oidc -> exch -> token -> upload -> build -> app;
+  legend [shape=note, fillcolor="#fbfbf5", color="#999999", fontsize=9, fontname="Helvetica",
+          label="Keyless: no HF_TOKEN stored in CI. The claims repository / branch / workflow\lmust match the Trusted Publisher configured on the Space.\l"];
+  { rank=sink; legend }
+}

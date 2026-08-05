@@ -1,0 +1,40 @@
+digraph arch {
+  rankdir=LR;
+  bgcolor="transparent";
+  compound=true;
+  nodesep=0.35; ranksep=0.9;
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11,
+        penwidth=1.3, margin="0.14,0.09"];
+  edge [color="#5a6b8c", penwidth=1.3, arrowsize=0.8];
+  UI         [label="Gradio UI\n(app.py)", fillcolor="#e7ecf5", color="#3b5b92", fontsize=12];
+  Controller [label="Controller\n(controller.py)", fillcolor="#dfe9fb", color="#2c4a80", fontsize=13, penwidth=2];
+  UI -> Controller [label="  direct call", fontname="Helvetica", fontsize=9, fontcolor="#555555"];
+  subgraph cluster_llm {
+    label="LLM  (simplify / validate / revise)"; fontname="Helvetica"; fontsize=10; color="#3b5b92"; style="rounded"; bgcolor="#f4f8ff";
+    node [fillcolor="#eaf1fb", color="#3b5b92"];
+    hf     [label="hf  ★ default\nLlama 3.3 70B (HF Inference)"];
+    llama  [label="llama\nLlama 3 70B (Bedrock)"];
+    gemini [label="gemini\nGemini 3 Flash"];
+    bedrock[label="bedrock\nLlama 3.3 (Converse)"];
+  }
+  subgraph cluster_tr {
+    label="Translation"; fontname="Helvetica"; fontsize=10; color="#2f7d4f"; style="rounded"; bgcolor="#f2fbf5";
+    node [fillcolor="#eaf7ee", color="#2f7d4f"];
+    google [label="google\nFrench / Spanish / German"];
+    nllb   [label="nllb\nNLLB-200 · Swahili / Luo / KSL"];
+    gtr    [label="gemini\nalternative (all languages)"];
+  }
+  subgraph cluster_media {
+    label="Symbols / Icons / Audio"; fontname="Helvetica"; fontsize=10; color="#b5762a"; style="rounded"; bgcolor="#fff9f1";
+    node [fillcolor="#fdefe0", color="#b5762a"];
+    gs     [label="Global Symbols API\n(ARASAAC)"];
+    lora   [label="Icon generator\nSD 1.5 + LoRA (local)"];
+    kok    [label="Kokoro-82M TTS\n(local)"];
+  }
+  Controller -> hf   [lhead=cluster_llm];
+  Controller -> google [lhead=cluster_tr, label="  by language", fontname="Helvetica", fontsize=9, fontcolor="#555555"];
+  Controller -> gs   [lhead=cluster_media];
+  legend [shape=note, fillcolor="#fbfbf5", color="#999999", fontsize=9, fontname="Helvetica",
+          label="Remote APIs: HF Inference, Bedrock, Gemini, Google Translate, Global Symbols\lLocal models (in-container): NLLB-200, SD 1.5 + LoRA, Kokoro-82M\lEach capability is a swappable driver behind a uniform interface.\l"];
+  { rank=sink; legend }
+}
