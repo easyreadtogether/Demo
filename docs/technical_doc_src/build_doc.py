@@ -193,6 +193,47 @@ para(
     "language, every language/engine combination is valid by construction."
 )
 
+h2("3.3 Inside the NLLB backend")
+para(
+    "The local translation backend is EzekielMW/LuoKslGloss — a sequence-to-"
+    "sequence fine-tune of Meta's NLLB-200 (No Language Left Behind) that shares "
+    "the facebook/nllb-200-1.3B tokenizer and specialises the ~1.3B-parameter "
+    "model for Swahili, Luo and Kenyan Sign Language gloss. It runs locally in the "
+    "container, loads lazily on first use (so constructing the driver is cheap), "
+    "and auto-detects the device; on a CPU-only Space it is noticeably slow to load "
+    "and run."
+)
+para(
+    "NLLB identifies languages with FLORES-200 codes. The driver maps its short "
+    "codes onto those ids — Swahili to swh_Latn, Luo to luo_Latn, English (the "
+    "source) to eng_Latn — and repurposes the Acehnese slot (ace_Latn) to carry "
+    "Kenyan Sign Language gloss, which the fine-tune was trained into. ISO 639-1 "
+    "aliases such as \"sw\" and \"en\" are also accepted. Because the fine-tune was "
+    "trained against the short codes, the tokenizer is patched so each short code "
+    "resolves to its FLORES id; without the patch the code would resolve to the "
+    "unknown-token id and generation would target the wrong language."
+)
+para(
+    "NLLB is multilingual, so the output language has to be specified rather than "
+    "inferred. Each call tokenizes the lower-cased sentence, overrides the first "
+    "input token with the source-language id, and sets the decoder's "
+    "forced_bos_token_id to the target-language id — hard-wiring the output "
+    "language. This is the critical detail: NLLB's default behaviour infers the "
+    "target from the input, which misfires on short sentences or closely related "
+    "languages. Generation uses beam search (five beams) with a 100-token cap."
+)
+figure("nllb.png", 4.3,
+       "NLLB language control. The source language is written into the first input token and the target language is forced as the decoder's beginning-of-sequence token, so the output language is set explicitly rather than inferred.")
+para(
+    "The English-first ordering compounds this reliability: because translation "
+    "runs only after simplification, the model receives short, plain, "
+    "grammatically simple sentences instead of the original dense prose, which are "
+    "far easier to translate accurately. If a translation fails for any reason the "
+    "driver returns the original text rather than raising, so a single bad sentence "
+    "never breaks the pipeline. The model and tokenizer can be overridden with the "
+    "NLLB_MODEL_ID and NLLB_TOKENIZER_ID environment variables."
+)
+
 # ---------------------------------------------------------------- 4 Models
 h1("4. AI Models and Providers")
 para("Two capabilities have multiple interchangeable providers, selected at run time from the UI.")
@@ -328,6 +369,7 @@ table(
         ["BEDROCK_MODEL_ID / BEDROCK_LLAMA_MODEL_ID", "Override Bedrock model id", "per driver"],
         ["GEMINI_API_KEY", "Auth for the gemini provider", "—"],
         ["NLLB_MODEL_ID", "Override NLLB translation model", "EzekielMW/LuoKslGloss"],
+        ["NLLB_TOKENIZER_ID", "Override NLLB tokenizer", "facebook/nllb-200-1.3B"],
         ["ICON_BASE_MODEL", "Override SD base for icon generation", "stable-diffusion-v1-5/stable-diffusion-v1-5"],
         ["ICON_LORA_MODEL_ID", "Override the LoRA adapter source", "bundled src/weights/"],
         ["PORT", "Server port", "7860"],

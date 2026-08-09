@@ -1,0 +1,25 @@
+digraph nllb {
+  rankdir=TB;
+  bgcolor="transparent";
+  nodesep=0.35; ranksep=0.5;
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11,
+        fillcolor="#eaf7ee", color="#2f7d4f", penwidth=1.4, margin="0.16,0.1"];
+  edge [color="#3f8d5f", penwidth=1.4, arrowsize=0.8];
+
+  s0 [label="Simplified English sentence", fillcolor="#e7ecf5", color="#3b5b92"];
+  s1 [label="Tokenize (lower-cased)\nfacebook/nllb-200-1.3B tokenizer"];
+  s2 [label="Override the first input token →\nsource language id  (eng_Latn)"];
+  s3 [label="Generate — beam search (5 beams)\nforced_bos_token_id = target language id"];
+  s4 [label="Decode → translated sentence", fillcolor="#dfefe6", color="#2f7d4f", penwidth=2];
+
+  s0 -> s1 -> s2 -> s3 -> s4;
+
+  codes [shape=note, fillcolor="#f4fbf6", color="#7fb497", fontsize=9, fontname="Helvetica",
+         label="Target language ids\l  Swahili    swh_Latn\l  Luo        luo_Latn\l  KSL gloss  ace_Latn (repurposed slot)\l"];
+  { rank=same; s3; codes }
+  s3 -> codes [style=invis];
+
+  legend [shape=note, fillcolor="#fbfbf5", color="#999999", fontsize=9, fontname="Helvetica",
+          label="forced_bos_token_id hard-wires the output language instead of letting the\lmodel infer it — essential for short or closely-related text, where inference\lmisfires. The tokenizer is patched so short codes (swa, luo, ksl) resolve to\ltheir FLORES-200 ids. Model EzekielMW/LuoKslGloss; loaded lazily; ~1.3B params.\l"];
+  { rank=sink; legend }
+}
