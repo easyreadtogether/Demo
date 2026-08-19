@@ -1,0 +1,28 @@
+# LLM
+google-genai
+boto3
+
+# Translation
+transformers>=4.40
+sentencepiece
+torch
+accelerate
+
+# Icon generation
+diffusers>=0.27
+peft
+Pillow
+
+# TTS
+kokoro>=0.9
+soundfile
+numpy
+
+# Symbols + HTTP
+requests
+
+# UI & exports
+gradio>=4.0
+python-docx
+pyyaml
+spaces          # HuggingFace ZeroGPU decorator (no-op when not on HF)
